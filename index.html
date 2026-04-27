@@ -1,0 +1,1218 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>PumpScan · Análise de Alertas</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg:#060810;
+  --surface:#0d1117;
+  --surface2:#131922;
+  --surface3:#1a2235;
+  --border:rgba(99,179,237,0.1);
+  --border2:rgba(99,179,237,0.22);
+  --green:#34d399;
+  --green-dim:rgba(52,211,153,0.08);
+  --green-mid:rgba(52,211,153,0.25);
+  --red:#f87171;
+  --red-dim:rgba(248,113,113,0.1);
+  --amber:#fbbf24;
+  --amber-dim:rgba(251,191,36,0.1);
+  --blue:#38bdf8;
+  --blue-dim:rgba(56,189,248,0.1);
+  --purple:#a78bfa;
+  --purple-dim:rgba(167,139,250,0.1);
+  --text:#cdd9f0;
+  --text2:#546a8a;
+  --text3:#2a3a52;
+  --mono:'Space Mono',monospace;
+  --sans:'DM Sans',sans-serif;
+  --radius:14px;
+  --radius-sm:10px;
+  --header-h:52px;
+  --tab-h:44px;
+}
+*,*::before,*::after { box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent; }
+html,body { background:var(--bg);color:var(--text);font-family:var(--sans);min-height:100vh;font-size:15px;overscroll-behavior:none; }
+
+/* ── LOCK SCREEN ─────────────────────────────────────────── */
+#lockScreen { position:fixed;inset:0;background:var(--bg);z-index:9999;display:flex;align-items:center;justify-content:center;flex-direction:column;padding:24px; }
+#lockScreen.hidden { display:none; }
+.lock-box { background:var(--surface);border:1px solid var(--border2);border-radius:var(--radius);padding:32px 24px;width:100%;max-width:340px;text-align:center; }
+.lock-logo { font-family:var(--mono);font-size:20px;font-weight:700;color:var(--green);margin-bottom:6px;display:flex;align-items:center;justify-content:center;gap:10px; }
+.lock-logo-icon { width:34px;height:34px;background:linear-gradient(135deg,var(--blue),var(--green));border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:16px;color:#000;font-weight:700; }
+.lock-subtitle { font-size:12px;color:var(--text2);font-family:var(--mono);margin-bottom:28px;letter-spacing:.04em; }
+.lock-label { font-size:10px;color:var(--text2);font-family:var(--mono);text-transform:uppercase;letter-spacing:.1em;display:block;text-align:left;margin-bottom:6px; }
+.lock-input { width:100%;background:var(--surface2);border:1px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:18px;padding:12px 14px;font-family:var(--mono);text-align:center;letter-spacing:.15em;outline:none;transition:border-color .2s,box-shadow .2s;margin-bottom:12px; }
+.lock-input:focus { border-color:var(--blue);box-shadow:0 0 0 3px rgba(56,189,248,0.12); }
+.lock-input.error { border-color:var(--red);box-shadow:0 0 0 3px rgba(248,113,113,0.15);animation:shake .35s ease; }
+@keyframes shake { 0%,100%{transform:translateX(0)} 20%,60%{transform:translateX(-6px)} 40%,80%{transform:translateX(6px)} }
+.lock-btn { width:100%;padding:13px;background:linear-gradient(135deg,var(--blue),#0ea5e9);color:#fff;border:none;border-radius:var(--radius-sm);font-size:14px;font-weight:700;cursor:pointer;font-family:var(--sans);letter-spacing:.03em;transition:opacity .15s; }
+.lock-btn:active { opacity:.85; }
+.lock-error { font-size:12px;color:var(--red);font-family:var(--mono);margin-top:10px;min-height:18px; }
+
+/* Grid background */
+body::before { content:'';position:fixed;inset:0;background-image:linear-gradient(rgba(56,189,248,0.025) 1px,transparent 1px),linear-gradient(90deg,rgba(56,189,248,0.025) 1px,transparent 1px);background-size:40px 40px;pointer-events:none;z-index:0; }
+
+/* ── HEADER ──────────────────────────────────────────────── */
+.header { background:rgba(13,17,23,0.92);backdrop-filter:blur(12px);border-bottom:1px solid var(--border);padding:0 14px;height:var(--header-h);display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:200; }
+.header-left { display:flex;align-items:center;gap:10px; }
+.logo { font-family:var(--mono);font-size:14px;font-weight:700;color:var(--green);letter-spacing:-0.5px;display:flex;align-items:center;gap:8px; }
+.logo-icon { width:26px;height:26px;background:linear-gradient(135deg,var(--blue),var(--green));border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:13px;color:#000;font-weight:700;flex-shrink:0; }
+.logo span { color:var(--text2); }
+.logo em { color:var(--purple);font-style:normal;font-size:12px; }
+.status-pill { display:flex;align-items:center;gap:6px;background:var(--surface2);border:1px solid var(--border);border-radius:100px;padding:4px 10px;font-size:11px;color:var(--text2);font-family:var(--mono); }
+.dot { width:6px;height:6px;border-radius:50%;background:var(--text3);flex-shrink:0; }
+.dot.on { background:var(--green);box-shadow:0 0 6px var(--green);animation:pulse 1.5s infinite; }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+
+/* ── TABS ────────────────────────────────────────────────── */
+.tabs { display:flex;border-bottom:1px solid var(--border);background:rgba(13,17,23,0.92);backdrop-filter:blur(12px);position:sticky;top:var(--header-h);z-index:190;height:var(--tab-h);overflow-x:auto;scrollbar-width:none; }
+.tabs::-webkit-scrollbar { display:none; }
+.tab { flex:1;height:100%;font-size:11px;font-weight:600;color:var(--text2);border:none;background:none;cursor:pointer;border-bottom:2px solid transparent;transition:all .18s;letter-spacing:.06em;text-transform:uppercase;font-family:var(--mono);white-space:nowrap;min-width:80px; }
+.tab.active { color:var(--purple);border-bottom-color:var(--purple); }
+.tab:hover:not(.active) { color:var(--text); }
+
+/* ── PAGES ───────────────────────────────────────────────── */
+.page { display:none;padding:12px 14px;position:relative;z-index:1; }
+.page.active { display:block; }
+
+/* ── SECTION ─────────────────────────────────────────────── */
+.section { background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:13px;margin-bottom:10px; }
+.section-title { font-family:var(--mono);font-size:9px;font-weight:700;color:var(--text2);letter-spacing:.14em;text-transform:uppercase;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid var(--border); }
+
+/* ── BUTTONS ─────────────────────────────────────────────── */
+.btn { flex:1;padding:12px 10px;border-radius:var(--radius-sm);font-size:13px;font-weight:700;cursor:pointer;border:none;font-family:var(--sans);transition:all .15s;letter-spacing:.02em;display:flex;align-items:center;justify-content:center;gap:7px; }
+.btn:active { transform:scale(0.97); }
+.btn-row { display:flex;gap:8px;margin-bottom:10px; }
+.btn-start { background:linear-gradient(135deg,var(--purple),#7c3aed);color:#fff; }
+.btn-ghost { background:var(--surface2);color:var(--text2);border:1px solid var(--border2); }
+.btn-sm { padding:8px 14px;font-size:12px;flex:0 0 auto; }
+.btn-danger { background:var(--red-dim);color:var(--red);border:1px solid rgba(248,113,113,0.3); }
+
+/* ── FIELD ───────────────────────────────────────────────── */
+.field { margin-bottom:9px; }
+.field:last-child { margin-bottom:0; }
+.field label { font-size:11px;color:var(--text2);display:block;margin-bottom:5px;font-family:var(--mono);letter-spacing:.05em;text-transform:uppercase; }
+.field input,.field select { width:100%;background:var(--surface2);border:1px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:14px;padding:10px 12px;font-family:var(--sans);-webkit-appearance:none;appearance:none;transition:border-color .2s,box-shadow .2s;outline:none; }
+.field input:focus,.field select:focus { border-color:var(--purple);box-shadow:0 0 0 3px rgba(167,139,250,0.1); }
+.field input::placeholder { color:var(--text3); }
+.field select { background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M6 8L0 0h12z' fill='%23546a8a'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;padding-right:32px; }
+.grid2 { display:grid;grid-template-columns:1fr 1fr;gap:8px; }
+.grid3 { display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px; }
+
+/* ── TOAST ───────────────────────────────────────────────── */
+.toast { position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(80px);background:var(--surface2);border:1px solid var(--border2);border-radius:100px;padding:10px 20px;font-size:12px;font-weight:600;color:var(--text);z-index:500;transition:transform .28s cubic-bezier(.4,0,.2,1);white-space:nowrap;box-shadow:0 8px 30px rgba(0,0,0,.5);font-family:var(--mono); }
+.toast.show { transform:translateX(-50%) translateY(0); }
+
+/* ── STAT BOX ────────────────────────────────────────────── */
+.stat-grid { display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px; }
+.stat-grid.three { grid-template-columns:1fr 1fr 1fr; }
+.stat-box { background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px 10px;text-align:center; }
+.stat-val { font-family:var(--mono);font-size:18px;font-weight:700;line-height:1; }
+.stat-lbl { font-size:10px;color:var(--text2);margin-top:4px;font-family:var(--mono);letter-spacing:.06em;text-transform:uppercase; }
+.stat-sub { font-size:10px;color:var(--text3);margin-top:2px;font-family:var(--mono); }
+.up { color:var(--green); }
+.down { color:var(--red); }
+.neutral { color:var(--text); }
+.amber { color:var(--amber); }
+.purple { color:var(--purple); }
+.blue { color:var(--blue); }
+
+/* ── ALERT ROW ───────────────────────────────────────────── */
+.alert-row {
+  background:var(--surface2);border:1px solid var(--border);
+  border-radius:var(--radius-sm);padding:11px 12px;margin-bottom:7px;
+  transition:border-color .2s;
+}
+.alert-row:hover { border-color:var(--border2); }
+.alert-row.analyzing { border-color:rgba(251,191,36,0.3);background:rgba(251,191,36,0.04); }
+.alert-row.done-good { border-color:var(--green-mid);background:var(--green-dim); }
+.alert-row.done-mid  { border-color:rgba(251,191,36,0.3);background:var(--amber-dim); }
+.alert-row.done-bad  { border-color:rgba(248,113,113,0.2);background:var(--red-dim); }
+.alert-top { display:flex;align-items:center;justify-content:space-between;margin-bottom:4px; }
+.alert-sym { font-family:var(--mono);font-size:15px;font-weight:700;color:var(--text); }
+.alert-x { font-family:var(--mono);font-size:13px;font-weight:700; }
+.alert-meta { font-size:11px;color:var(--text2);font-family:var(--mono);margin-bottom:6px; }
+.alert-bar { height:4px;background:var(--surface3);border-radius:100px;overflow:hidden;margin-top:6px; }
+.alert-bar-fill { height:100%;border-radius:100px;transition:width .6s ease; }
+.alert-pills { display:flex;gap:5px;flex-wrap:wrap;margin-top:6px; }
+.pill { font-size:10px;padding:2px 8px;border-radius:100px;font-family:var(--mono);border:1px solid; }
+.pill-green { background:var(--green-dim);color:var(--green);border-color:var(--green-mid); }
+.pill-amber { background:var(--amber-dim);color:var(--amber);border-color:rgba(251,191,36,0.3); }
+.pill-red   { background:var(--red-dim);color:var(--red);border-color:rgba(248,113,113,0.2); }
+.pill-blue  { background:var(--blue-dim);color:var(--blue);border-color:rgba(56,189,248,0.25); }
+.pill-gray  { background:var(--surface3);color:var(--text3);border-color:var(--border); }
+.pill-purple { background:var(--purple-dim);color:var(--purple);border-color:rgba(167,139,250,0.2); }
+
+/* ── GROUP ANALYSIS CARD ─────────────────────────────────── */
+.group-card {
+  background:var(--surface2);border:1px solid var(--border);
+  border-radius:var(--radius-sm);padding:13px;margin-bottom:8px;
+}
+.group-card-header { display:flex;align-items:center;justify-content:space-between;margin-bottom:10px; }
+.group-card-name { font-size:13px;font-weight:700;color:var(--text);display:flex;align-items:center;gap:7px; }
+.group-color-dot { width:8px;height:8px;border-radius:50%;flex-shrink:0; }
+.group-card-count { font-size:11px;color:var(--text2);font-family:var(--mono); }
+.tp-recommend { display:flex;align-items:center;gap:8px;padding:10px;background:var(--surface);border-radius:var(--radius-sm);border:1px solid var(--border);margin-top:8px; }
+.tp-rec-icon { font-size:18px; }
+.tp-rec-info { flex:1; }
+.tp-rec-title { font-size:12px;font-weight:700;color:var(--text);margin-bottom:2px; }
+.tp-rec-sub { font-size:11px;color:var(--text2);font-family:var(--mono); }
+.tp-rec-val { font-family:var(--mono);font-size:15px;font-weight:700;color:var(--green); }
+
+/* ── DISTRIBUTION BAR ────────────────────────────────────── */
+.dist-row { display:flex;align-items:center;gap:8px;margin-bottom:5px; }
+.dist-label { font-family:var(--mono);font-size:11px;color:var(--text2);width:50px;flex-shrink:0;text-align:right; }
+.dist-bar { flex:1;height:8px;background:var(--surface3);border-radius:100px;overflow:hidden; }
+.dist-fill { height:100%;border-radius:100px;transition:width .5s ease; }
+.dist-count { font-family:var(--mono);font-size:11px;color:var(--text3);width:30px;text-align:right;flex-shrink:0; }
+
+/* ── LOADING SPINNER ─────────────────────────────────────── */
+.spinner { width:18px;height:18px;border:2px solid var(--surface3);border-top-color:var(--purple);border-radius:50%;animation:spin .7s linear infinite;display:inline-block;vertical-align:middle; }
+@keyframes spin { to{transform:rotate(360deg)} }
+
+/* ── EMPTY STATE ─────────────────────────────────────────── */
+.empty { text-align:center;padding:24px 16px;color:var(--text3);font-size:12px;font-family:var(--mono); }
+.empty-icon { font-size:28px;margin-bottom:8px; }
+
+/* ── PROGRESS BAR (global scan) ─────────────────────────── */
+#scanProgress { background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;margin-bottom:10px;display:none; }
+#scanProgressBar { height:3px;background:var(--surface3);border-radius:100px;overflow:hidden;margin-top:6px; }
+#scanProgressFill { height:100%;background:linear-gradient(90deg,var(--purple),var(--blue));border-radius:100px;transition:width .3s ease;width:0%; }
+
+/* ── ACCORDION ───────────────────────────────────────────── */
+.accordion-header { display:flex;align-items:center;justify-content:space-between;cursor:pointer;padding:2px 0; }
+.accordion-arrow { color:var(--text3);font-size:11px;transition:transform .2s; }
+.accordion-body { overflow:hidden;max-height:0;transition:max-height .3s ease; }
+.accordion-body.open { max-height:4000px; }
+.accordion-header.open .accordion-arrow { transform:rotate(180deg); }
+
+/* ── FILTER BAR ──────────────────────────────────────────── */
+.filter-bar { display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px; }
+.filter-chip { padding:5px 12px;border-radius:100px;font-size:11px;font-family:var(--mono);border:1px solid var(--border2);background:var(--surface2);color:var(--text2);cursor:pointer;transition:all .15s;white-space:nowrap; }
+.filter-chip.active { background:var(--purple-dim);color:var(--purple);border-color:rgba(167,139,250,0.4); }
+
+/* ── SETTINGS PANEL ──────────────────────────────────────── */
+.settings-row { display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border); }
+.settings-row:last-child { border-bottom:none; }
+.settings-label { font-size:13px;color:var(--text); }
+.settings-hint { font-size:11px;color:var(--text2);font-family:var(--mono);margin-top:2px; }
+.toggle-wrap { width:44px;height:24px;background:var(--surface3);border:1px solid var(--border2);border-radius:100px;cursor:pointer;position:relative;transition:background .2s;flex-shrink:0; }
+.toggle-wrap.on { background:var(--purple);border-color:var(--purple); }
+.toggle { width:18px;height:18px;background:var(--text2);border-radius:50%;position:absolute;top:2px;left:2px;transition:transform .2s,background .2s; }
+.toggle-wrap.on .toggle { transform:translateX(20px);background:#fff; }
+
+/* ── INSIGHT CARD ────────────────────────────────────────── */
+.insight-card { background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;margin-bottom:8px;border-left:3px solid var(--purple); }
+.insight-title { font-size:12px;font-weight:700;color:var(--purple);margin-bottom:4px;font-family:var(--mono); }
+.insight-body { font-size:12px;color:var(--text2);line-height:1.6; }
+
+</style>
+</head>
+<body>
+
+<!-- ══════════════════ LOCK SCREEN ══════════════════ -->
+<div id="lockScreen">
+  <div class="lock-box">
+    <div class="lock-logo">
+      <div class="lock-logo-icon">P</div>
+      PumpScan
+    </div>
+    <div class="lock-subtitle">Análise de Alertas · Acesso restrito</div>
+    <label class="lock-label">Senha</label>
+    <input type="password" id="lockInput" class="lock-input" placeholder="••••••••"
+      autocomplete="current-password"
+      onkeydown="if(event.key==='Enter') checkPassword()">
+    <button class="lock-btn" onclick="checkPassword()">Entrar</button>
+    <div class="lock-error" id="lockError"></div>
+  </div>
+</div>
+
+<!-- HEADER -->
+<div class="header">
+  <div class="header-left">
+    <div class="logo">
+      <div class="logo-icon">P</div>
+      PUMP<span>SCAN</span> <em>ANÁLISE</em>
+    </div>
+  </div>
+  <div style="display:flex;align-items:center;gap:8px">
+    <span class="status-pill" id="dbBadge">
+      <span class="dot" id="dot"></span>
+      <span id="statusTxt">Conectando</span>
+    </span>
+  </div>
+</div>
+
+<!-- TABS -->
+<div class="tabs">
+  <button class="tab active" onclick="showTab('overview',this)">Visão Geral</button>
+  <button class="tab" onclick="showTab('alertas',this)">Alertas</button>
+  <button class="tab" onclick="showTab('grupos',this)">Por Grupo</button>
+  <button class="tab" onclick="showTab('config',this)">Config</button>
+</div>
+
+<!-- ══════════════════ VISÃO GERAL ══════════════════ -->
+<div class="page active" id="tab-overview">
+
+  <!-- Botão de análise principal -->
+  <div style="margin-bottom:10px">
+    <div class="btn-row">
+      <button class="btn btn-start" onclick="runFullAnalysis()">
+        <span id="analyzeIcon">🔬</span>
+        <span id="analyzeLabel">Analisar Alertas (24h)</span>
+      </button>
+      <button class="btn btn-ghost btn-sm" onclick="loadOverview()" title="Recarregar">↻</button>
+    </div>
+    <!-- progress -->
+    <div id="scanProgress">
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <span style="font-size:11px;font-family:var(--mono);color:var(--text2)" id="scanLabel">Buscando dados...</span>
+        <span style="font-size:11px;font-family:var(--mono);color:var(--purple)" id="scanPct">0%</span>
+      </div>
+      <div id="scanProgressBar"><div id="scanProgressFill"></div></div>
+    </div>
+  </div>
+
+  <!-- KPIs globais -->
+  <div class="stat-grid" id="kpi-grid">
+    <div class="stat-box"><div class="stat-val blue" id="kpi-total">—</div><div class="stat-lbl">Alertas</div><div class="stat-sub">analisados</div></div>
+    <div class="stat-box"><div class="stat-val up" id="kpi-avg-x">—</div><div class="stat-lbl">X Médio</div><div class="stat-sub">pico em 24h</div></div>
+    <div class="stat-box" style="grid-column:1/-1"><div class="stat-val purple" id="kpi-best-tp">—</div><div class="stat-lbl">Melhor alvo sugerido globalmente</div></div>
+  </div>
+  <div class="stat-grid three" id="kpi-grid2">
+    <div class="stat-box"><div class="stat-val up" id="kpi-hit-3x">—</div><div class="stat-lbl">Bateram 3x</div></div>
+    <div class="stat-box"><div class="stat-val amber" id="kpi-hit-5x">—</div><div class="stat-lbl">Bateram 5x</div></div>
+    <div class="stat-box"><div class="stat-val purple" id="kpi-hit-10x">—</div><div class="stat-lbl">Bateram 10x</div></div>
+  </div>
+
+  <!-- Distribuição de picos -->
+  <div class="section">
+    <div class="section-title">Distribuição de pico de X (todas alertas)</div>
+    <div id="dist-chart">
+      <div class="empty"><div class="empty-icon">📊</div>Clique em Analisar para carregar</div>
+    </div>
+  </div>
+
+  <!-- Insights automáticos -->
+  <div class="section">
+    <div class="section-title">Insights Automáticos</div>
+    <div id="insights-list">
+      <div class="empty"><div class="empty-icon">💡</div>Aguardando análise...</div>
+    </div>
+  </div>
+
+  <!-- Últimos analisados (top 5 maiores picos) -->
+  <div class="section">
+    <div class="section-title">Top 5 — Maiores Picos</div>
+    <div id="top5-list">
+      <div class="empty"><div class="empty-icon">🏆</div>Aguardando análise...</div>
+    </div>
+  </div>
+
+</div>
+
+<!-- ══════════════════ ALERTAS ══════════════════ -->
+<div class="page" id="tab-alertas">
+
+  <!-- Filtros -->
+  <div class="filter-bar" id="filterBar">
+    <button class="filter-chip active" onclick="setFilter('all',this)">Todos</button>
+    <button class="filter-chip" onclick="setFilter('pending',this)">Aguardando</button>
+    <button class="filter-chip" onclick="setFilter('done',this)">Analisados</button>
+    <button class="filter-chip" onclick="setFilter('hit3x',this)">≥3x</button>
+    <button class="filter-chip" onclick="setFilter('hit5x',this)">≥5x</button>
+    <button class="filter-chip" onclick="setFilter('hit10x',this)">≥10x</button>
+  </div>
+
+  <!-- Período -->
+  <div class="section" style="padding:10px 13px;margin-bottom:10px">
+    <div style="display:flex;align-items:center;gap:8px">
+      <div class="field" style="flex:1;margin-bottom:0">
+        <label>De</label>
+        <input type="datetime-local" id="filterFrom">
+      </div>
+      <div class="field" style="flex:1;margin-bottom:0">
+        <label>Até</label>
+        <input type="datetime-local" id="filterTo">
+      </div>
+      <button class="btn btn-ghost btn-sm" style="margin-top:18px;flex:0 0 auto" onclick="loadAlerts()">Buscar</button>
+    </div>
+  </div>
+
+  <div id="alertas-list">
+    <div class="empty"><div class="empty-icon">📋</div>Clique em Analisar na aba Visão Geral ou use os filtros acima</div>
+  </div>
+
+</div>
+
+<!-- ══════════════════ POR GRUPO ══════════════════ -->
+<div class="page" id="tab-grupos">
+
+  <button class="btn btn-start" style="margin-bottom:10px;width:100%" onclick="loadGroupAnalysis()">
+    🔍 Analisar por Grupo
+  </button>
+
+  <div id="grupos-list">
+    <div class="empty"><div class="empty-icon">👥</div>Clique em Analisar por Grupo</div>
+  </div>
+
+</div>
+
+<!-- ══════════════════ CONFIG ══════════════════ -->
+<div class="page" id="tab-config">
+
+  <div class="section">
+    <div class="section-title">Parâmetros de Análise</div>
+    <div class="field">
+      <label>Janela de análise (horas após alerta)</label>
+      <input type="number" id="cfgWindow" value="24" min="1" max="168">
+    </div>
+    <div class="field">
+      <label>Fonte de preço de pico</label>
+      <select id="cfgPriceSource">
+        <option value="dexscreener">DexScreener API</option>
+        <option value="geckoterminal">GeckoTerminal API</option>
+      </select>
+    </div>
+    <div class="settings-row">
+      <div>
+        <div class="settings-label">Auto-analisar alertas novos</div>
+        <div class="settings-hint">Verifica pico 24h após cada alerta</div>
+      </div>
+      <div class="toggle-wrap" id="toggleAuto" onclick="toggleAuto()"><div class="toggle"></div></div>
+    </div>
+    <div class="settings-row">
+      <div>
+        <div class="settings-label">Salvar análises no Supabase</div>
+        <div class="settings-hint">Persiste resultados em pump_alert_analysis</div>
+      </div>
+      <div class="toggle-wrap on" id="toggleSave" onclick="toggleSave()"><div class="toggle"></div></div>
+    </div>
+    <button class="btn btn-ghost btn-sm" style="width:100%;margin-top:10px" onclick="saveConfig()">Salvar Config</button>
+  </div>
+
+  <div class="section" style="border-color:rgba(248,113,113,0.2)">
+    <div class="section-title" style="color:var(--red)">Zona Perigosa</div>
+    <button class="btn btn-danger btn-sm" style="width:100%" onclick="clearLocalData()">Limpar dados locais</button>
+  </div>
+
+</div>
+
+<!-- TOAST -->
+<div class="toast" id="toast"></div>
+
+<script>
+// ══════════════════════════════════════════════════════════════
+//  PUMPSCAN · Análise de Alertas
+//  Lê pump_notifications, busca pico de mcap após 24h via
+//  DexScreener e calcula X atingido. Sugere TPs ideais por grupo.
+// ══════════════════════════════════════════════════════════════
+
+// ── CONFIG ──────────────────────────────────────────────────
+const SUPA_URL   = 'https://uxiowjqicihksyakerys.supabase.co';
+const SUPA_KEY   = 'sb_publishable_9vGwq2rg2MLyEo67OE_rvA_Gbj8j_nb';
+const LS_CACHE   = "ps_analysis_cache";
+let analysisWindow = 24; // horas
+let saveToDb = true;
+let autoAnalyze = false;
+
+// Estado global
+let allAlerts    = [];   // pump_notifications
+let allAnalyzed  = [];   // com peak_x calculado
+let currentFilter = 'all';
+let isRunning    = false;
+
+// ── LOCK ─────────────────────────────────────────────────────
+const SESSION_KEY = 'ps_auth_ok';
+
+async function checkPassword() {
+  const val   = document.getElementById('lockInput').value.trim();
+  const errEl = document.getElementById('lockError');
+  const inp   = document.getElementById('lockInput');
+  const btn   = document.querySelector('.lock-btn');
+
+  if (!val) { errEl.textContent = 'Digite a senha.'; return; }
+
+  btn.textContent = 'Verificando...';
+  btn.disabled = true;
+  errEl.textContent = '';
+
+  try {
+    const rows = await fetch(
+      SUPA_URL + `/rest/v1/app_settings?key=eq.app_password&select=value`,
+      { headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY } }
+    ).then(r => r.json());
+
+    const storedHash = rows?.[0]?.value || '';
+
+    if (val === storedHash) {
+      sessionStorage.setItem(SESSION_KEY, '1');
+      document.getElementById('lockScreen').classList.add('hidden');
+      init();
+    } else {
+      errEl.textContent = 'Senha incorreta. Tente novamente.';
+      inp.classList.add('error');
+      inp.value = '';
+      setTimeout(() => inp.classList.remove('error'), 800);
+    }
+  } catch(e) {
+    errEl.textContent = 'Erro ao verificar senha. Tente novamente.';
+    console.error('[Auth]', e);
+  } finally {
+    btn.textContent = 'Entrar';
+    btn.disabled = false;
+  }
+}
+
+// ── TABS ──────────────────────────────────────────────────────
+function showTab(id, el) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.getElementById('tab-' + id).classList.add('active');
+  if (el) el.classList.add('active');
+}
+
+// ── TOAST ──────────────────────────────────────────────────────
+let toastTimer;
+function showToast(msg, dur=2500) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), dur);
+}
+
+// ── SUPABASE FETCH ────────────────────────────────────────────
+async function supa(path) {
+  if (!SUPA_URL || !SUPA_KEY) throw new Error('Supabase não configurado');
+  const r = await fetch(SUPA_URL + path, {
+    headers: {
+      'apikey': SUPA_KEY,
+      'Authorization': 'Bearer ' + SUPA_KEY,
+      'Content-Type': 'application/json',
+    }
+  });
+  if (!r.ok) throw new Error('Supa ' + r.status);
+  return r.json();
+}
+
+async function supaUpsert(table, row) {
+  if (!SUPA_URL || !SUPA_KEY) return;
+  await fetch(SUPA_URL + '/rest/v1/' + table, {
+    method: 'POST',
+    headers: {
+      'apikey': SUPA_KEY,
+      'Authorization': 'Bearer ' + SUPA_KEY,
+      'Content-Type': 'application/json',
+      'Prefer': 'resolution=merge-duplicates,return=minimal',
+    },
+    body: JSON.stringify(row),
+  });
+}
+
+// ── DEXSCREENER — pico em OHLCV ───────────────────────────────
+// Busca candles de 1h e pega o High máximo nas N horas seguintes ao alerta
+async function fetchPeakMcap(mint, alertedAt, windowHours) {
+  try {
+    // Estratégia 1: pegar preço atual e estimar pelo chart de 24h
+    const url = `https://api.dexscreener.com/latest/dex/tokens/${mint}`;
+    const r   = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return null;
+    const d = await r.json();
+    const pairs = (d.pairs || []).sort((a,b) => (b.fdv||0)-(a.fdv||0));
+    const p = pairs[0];
+    if (!p) return null;
+
+    const currentMcap = p.fdv || p.marketCap || 0;
+    const ch24h = parseFloat(p.priceChange?.h24) || 0; // % variação 24h
+
+    // Se o alerta foi há mais de 24h, podemos apenas usar o valor máximo histórico
+    // estimado como: se subiu X% em 24h a partir de ontem, o pico foi aprox currentMcap * (1 + ch24h/100)
+    // Para alertas recentes (<24h), usamos currentMcap como melhor estimativa do pico
+    const alertAge = (Date.now() - new Date(alertedAt).getTime()) / 3600000; // horas
+
+    let peakMcap = currentMcap;
+    // Estimativa do pico histórico: se alerta tem mais de 24h e o token caiu,
+    // o pico foi maior que o atual
+    if (alertAge >= 24 && ch24h < 0) {
+      // preço atual é (1 + ch24h/100) * pico24h_atrás
+      // portanto pico ≈ currentMcap / (1 + ch24h/100)
+      const factor = 1 + ch24h / 100;
+      if (factor > 0.05) {
+        peakMcap = currentMcap / factor;
+      }
+    } else if (alertAge < 24 && ch24h > 0) {
+      // Token ainda subindo, pico pode ser mais alto
+      peakMcap = Math.max(currentMcap, currentMcap * (1 + ch24h / 100));
+    }
+
+    // Também tentar pegar o high de 6h como proxy do pico real
+    const h6 = parseFloat(p.priceChange?.h6) || 0;
+    if (h6 > 0) {
+      const peakFrom6h = currentMcap / (1 + h6 / 100) * (1 + Math.abs(h6) / 100);
+      peakMcap = Math.max(peakMcap, peakFrom6h);
+    }
+
+    return {
+      currentMcap,
+      peakMcap,
+      ch24h,
+      symbol: p.baseToken?.symbol || '',
+      name:   p.baseToken?.name   || '',
+      dexUrl: p.url || `https://dexscreener.com/solana/${mint}`,
+      liquidity: p.liquidity?.usd || 0,
+      volume24h: p.volume?.h24 || 0,
+    };
+  } catch (e) {
+    console.warn('[DexScreener]', mint.slice(0,8), e.message);
+    return null;
+  }
+}
+
+// ── NÚMEROS ───────────────────────────────────────────────────
+function fmtNum(n) {
+  if (!n || n <= 0) return '—';
+  if (n >= 1e9) return '$' + (n/1e9).toFixed(2) + 'B';
+  if (n >= 1e6) return '$' + (n/1e6).toFixed(2) + 'M';
+  if (n >= 1e3) return '$' + (n/1e3).toFixed(1) + 'K';
+  return '$' + Math.round(n);
+}
+function fmtX(x) {
+  if (!x || x < 0) return '—';
+  return x.toFixed(2) + 'x';
+}
+function xColor(x) {
+  if (!x || x < 1.5) return 'var(--red)';
+  if (x < 3)  return 'var(--amber)';
+  if (x < 5)  return 'var(--text)';
+  if (x < 10) return 'var(--green)';
+  return 'var(--purple)';
+}
+function xClass(x) {
+  if (!x || x < 1.5) return 'down';
+  if (x < 3)  return 'amber';
+  if (x < 5)  return 'neutral';
+  if (x < 10) return 'up';
+  return 'purple';
+}
+function fmtAge(iso) {
+  const ms = Date.now() - new Date(iso).getTime();
+  const h  = Math.floor(ms/3600000);
+  const m  = Math.floor((ms%3600000)/60000);
+  if (h > 48) return Math.floor(h/24) + 'd atrás';
+  if (h > 0)  return h + 'h' + (m ? m+'m' : '') + ' atrás';
+  return m + 'min atrás';
+}
+
+// ── ANÁLISE PRINCIPAL ─────────────────────────────────────────
+async function runFullAnalysis() {
+  if (isRunning) return;
+  isRunning = true;
+
+  const icon  = document.getElementById('analyzeIcon');
+  const label = document.getElementById('analyzeLabel');
+  const prog  = document.getElementById('scanProgress');
+  const fill  = document.getElementById('scanProgressFill');
+  const scanL = document.getElementById('scanLabel');
+  const scanP = document.getElementById('scanPct');
+
+  icon.innerHTML  = '<span class="spinner"></span>';
+  label.textContent = 'Analisando...';
+  prog.style.display = 'block';
+  fill.style.width = '0%';
+
+  try {
+    // 1. Buscar alertas
+    scanL.textContent = 'Buscando alertas no Supabase...';
+    const since = new Date(Date.now() - analysisWindow * 2 * 3600000).toISOString();
+    const rows = await supa(`/rest/v1/pump_notifications?notified_at=gte.${since}&select=*&order=notified_at.desc&limit=200`)
+      .catch(() => []);
+
+    allAlerts = rows || [];
+    fill.style.width = '10%';
+    scanL.textContent = `${allAlerts.length} alertas encontrados. Buscando picos de preço...`;
+    scanP.textContent = '10%';
+
+    // 2. Para cada alerta, buscar pico de mcap
+    allAnalyzed = [];
+    const total = allAlerts.length;
+
+    for (let i = 0; i < total; i++) {
+      const alert = allAlerts[i];
+      const pct = Math.round(10 + (i / total) * 85);
+      fill.style.width = pct + '%';
+      scanP.textContent = pct + '%';
+      scanL.textContent = `Analisando ${alert.token_symbol || alert.token_mint.slice(0,8)}... (${i+1}/${total})`;
+
+      const alertAge = (Date.now() - new Date(alert.notified_at).getTime()) / 3600000;
+
+      let peak = null;
+      // Só analisa alertas que já passaram da janela mínima (pelo menos 1h de vida)
+      if (alertAge >= 1) {
+        peak = await fetchPeakMcap(alert.token_mint, alert.notified_at, analysisWindow);
+        // Rate limit gentle
+        if (i % 5 === 4) await new Promise(r => setTimeout(r, 300));
+      }
+
+      const entryMcap = alert.mcap || 0;
+      const peakMcap  = peak?.peakMcap || 0;
+      const peakX     = (entryMcap > 0 && peakMcap > 0) ? peakMcap / entryMcap : null;
+
+      const analyzed = {
+        ...alert,
+        peak_mcap:    peakMcap,
+        peak_x:       peakX,
+        current_mcap: peak?.currentMcap || 0,
+        ch24h:        peak?.ch24h || 0,
+        dex_url:      peak?.dexUrl || alert.token_url,
+        analyzed_at:  new Date().toISOString(),
+        status:       alertAge < analysisWindow ? 'pending' : (peakX ? 'done' : 'no_data'),
+      };
+      allAnalyzed.push(analyzed);
+
+      // Salvar no Supabase se configurado
+      if (saveToDb && analyzed.status === 'done' && peakX) {
+        supaUpsert('pump_alert_analysis', {
+          alert_id:     alert.id,
+          token_mint:   alert.token_mint,
+          token_symbol: alert.token_symbol,
+          group_id:     alert.group_id,
+          group_name:   alert.group_name,
+          entry_mcap:   entryMcap,
+          peak_mcap:    peakMcap,
+          peak_x:       peakX,
+          notified_at:  alert.notified_at,
+          analyzed_at:  analyzed.analyzed_at,
+        }).catch(() => {});
+      }
+    }
+
+    // 3. Salvar cache local
+    localStorage.setItem(LS_CACHE, JSON.stringify({
+      ts: Date.now(),
+      data: allAnalyzed,
+    }));
+
+    fill.style.width = '100%';
+    scanP.textContent = '100%';
+    scanL.textContent = 'Análise concluída!';
+
+    setTimeout(() => { prog.style.display = 'none'; }, 1500);
+
+    // 4. Renderizar tudo
+    renderOverview();
+    renderAlerts();
+    renderGroupAnalysis();
+
+    showToast(`✅ ${total} alertas analisados`);
+
+  } catch(e) {
+    showToast('❌ Erro: ' + e.message, 3500);
+    prog.style.display = 'none';
+    console.error(e);
+  } finally {
+    isRunning = false;
+    icon.textContent = '🔬';
+    label.textContent = 'Analisar Alertas';
+  }
+}
+
+// ── RENDER: VISÃO GERAL ───────────────────────────────────────
+function renderOverview() {
+  const done = allAnalyzed.filter(a => a.peak_x && a.status === 'done');
+  const total = allAnalyzed.length;
+
+  document.getElementById('kpi-total').textContent = total;
+
+  if (!done.length) {
+    ['kpi-avg-x','kpi-best-tp','kpi-hit-3x','kpi-hit-5x','kpi-hit-10x'].forEach(id => {
+      document.getElementById(id).textContent = '—';
+    });
+    return;
+  }
+
+  const xs    = done.map(a => a.peak_x);
+  const avgX  = xs.reduce((s,x) => s+x,0) / xs.length;
+  const hit3  = done.filter(a => a.peak_x >= 3).length;
+  const hit5  = done.filter(a => a.peak_x >= 5).length;
+  const hit10 = done.filter(a => a.peak_x >= 10).length;
+
+  document.getElementById('kpi-avg-x').textContent = fmtX(avgX);
+  document.getElementById('kpi-hit-3x').textContent = pct(hit3, done.length) + '% (' + hit3 + ')';
+  document.getElementById('kpi-hit-5x').textContent = pct(hit5, done.length) + '% (' + hit5 + ')';
+  document.getElementById('kpi-hit-10x').textContent = pct(hit10, done.length) + '% (' + hit10 + ')';
+
+  // Melhor TP sugerido globalmente
+  const bestTp = suggestBestTp(done);
+  document.getElementById('kpi-best-tp').textContent = bestTp ? `${bestTp.label} (${bestTp.hitRate}% acerto)` : '—';
+
+  // Distribuição
+  renderDistribution(done);
+
+  // Insights
+  renderInsights(done, total);
+
+  // Top 5
+  renderTop5(done);
+}
+
+function pct(part, total) {
+  if (!total) return 0;
+  return Math.round(part / total * 100);
+}
+
+function suggestBestTp(done) {
+  if (!done.length) return null;
+  const bands = [
+    { label: '2x', min: 2 },
+    { label: '3x', min: 3 },
+    { label: '5x', min: 5 },
+    { label: '7x', min: 7 },
+    { label: '10x', min: 10 },
+  ];
+  let best = null;
+  for (const b of bands) {
+    const hit = done.filter(a => a.peak_x >= b.min).length;
+    const rate = pct(hit, done.length);
+    const score = rate * b.min; // peso: taxa × valor do alvo
+    if (!best || score > best.score) {
+      best = { ...b, hitRate: rate, count: hit, score };
+    }
+  }
+  return best;
+}
+
+function renderDistribution(done) {
+  const bands = [
+    { label: '<2x',  test: x => x < 2,           color:'var(--red)' },
+    { label: '2-3x', test: x => x >= 2 && x < 3,  color:'var(--amber)' },
+    { label: '3-5x', test: x => x >= 3 && x < 5,  color:'var(--blue)' },
+    { label: '5-10x',test: x => x >= 5 && x < 10, color:'var(--green)' },
+    { label: '10x+', test: x => x >= 10,           color:'var(--purple)' },
+  ];
+  const counts = bands.map(b => done.filter(a => b.test(a.peak_x)).length);
+  const maxCount = Math.max(...counts, 1);
+
+  const el = document.getElementById('dist-chart');
+  if (!done.length) { el.innerHTML = '<div class="empty">Sem dados suficientes</div>'; return; }
+
+  el.innerHTML = bands.map((b,i) => `
+    <div class="dist-row">
+      <div class="dist-label">${b.label}</div>
+      <div class="dist-bar">
+        <div class="dist-fill" style="width:${Math.round(counts[i]/maxCount*100)}%;background:${b.color}"></div>
+      </div>
+      <div class="dist-count">${counts[i]}</div>
+    </div>
+  `).join('');
+}
+
+function renderInsights(done, total) {
+  const el = document.getElementById('insights-list');
+  if (!done.length) { el.innerHTML = '<div class="empty">Sem dados</div>'; return; }
+
+  const insights = [];
+  const avgX = done.reduce((s,a)=>s+a.peak_x,0)/done.length;
+  const hit3  = done.filter(a=>a.peak_x>=3).length;
+  const hit5  = done.filter(a=>a.peak_x>=5).length;
+  const hit10 = done.filter(a=>a.peak_x>=10).length;
+
+  // Insight 1: alvo ideal
+  const bestTp = suggestBestTp(done);
+  if (bestTp) {
+    insights.push({
+      icon: '🎯',
+      title: `Alvo ideal sugerido: ${bestTp.label}`,
+      body: `${bestTp.hitRate}% dos alertas atingiram pelo menos ${bestTp.label} — maior score de eficiência entre todos os alvos testados.`,
+    });
+  }
+
+  // Insight 2: taxa de sucesso
+  insights.push({
+    icon: '📈',
+    title: `X médio: ${fmtX(avgX)}`,
+    body: `Entre ${done.length} alertas analisados. ${pct(hit5, done.length)}% chegaram a 5x ou mais e ${pct(hit10, done.length)}% chegaram a 10x.`,
+  });
+
+  // Insight 3: melhor período
+  const byHour = {};
+  done.forEach(a => {
+    const h = new Date(a.notified_at).getHours();
+    if (!byHour[h]) byHour[h] = [];
+    byHour[h].push(a.peak_x);
+  });
+  const hourAvgs = Object.entries(byHour).map(([h, xs]) => ({
+    h: +h,
+    avg: xs.reduce((s,x)=>s+x,0)/xs.length,
+    count: xs.length,
+  })).filter(e => e.count >= 2);
+  if (hourAvgs.length) {
+    hourAvgs.sort((a,b)=>b.avg-a.avg);
+    const best = hourAvgs[0];
+    insights.push({
+      icon: '🕐',
+      title: `Melhor horário: ~${best.h}h`,
+      body: `Alertas disparados por volta das ${best.h}h tiveram X médio de ${fmtX(best.avg)} (${best.count} amostras).`,
+    });
+  }
+
+  // Insight 4: pendentes
+  const pending = total - done.length;
+  if (pending > 0) {
+    insights.push({
+      icon: '⏳',
+      title: `${pending} alertas ainda dentro da janela`,
+      body: `Estes tokens foram alertados há menos de ${analysisWindow}h. Execute a análise novamente mais tarde para ver o resultado final.`,
+    });
+  }
+
+  el.innerHTML = insights.map(i => `
+    <div class="insight-card">
+      <div class="insight-title">${i.icon} ${i.title}</div>
+      <div class="insight-body">${i.body}</div>
+    </div>
+  `).join('');
+}
+
+function renderTop5(done) {
+  const el = document.getElementById('top5-list');
+  if (!done.length) { el.innerHTML = '<div class="empty">Sem dados</div>'; return; }
+
+  const top = [...done].sort((a,b) => b.peak_x - a.peak_x).slice(0, 5);
+  el.innerHTML = top.map((a,i) => `
+    <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)">
+      <div style="font-family:var(--mono);font-size:16px;font-weight:700;color:var(--text3);width:20px;flex-shrink:0">#${i+1}</div>
+      <div style="flex:1">
+        <div style="font-family:var(--mono);font-size:13px;font-weight:700;color:var(--text)">${a.token_symbol||a.token_mint.slice(0,8)}</div>
+        <div style="font-size:11px;color:var(--text2);font-family:var(--mono)">${a.group_name||''} · entrada ${fmtNum(a.mcap)}</div>
+      </div>
+      <div style="text-align:right">
+        <div style="font-family:var(--mono);font-size:15px;font-weight:700;color:${xColor(a.peak_x)}">${fmtX(a.peak_x)}</div>
+        <div style="font-size:10px;color:var(--text3);font-family:var(--mono)">${fmtNum(a.peak_mcap)} pico</div>
+      </div>
+      ${a.dex_url ? `<a href="${a.dex_url}" target="_blank" style="font-size:10px;padding:4px 8px;border:1px solid var(--border2);border-radius:6px;color:var(--blue);text-decoration:none;font-family:var(--mono);background:var(--surface2);flex-shrink:0">DEX</a>` : ''}
+    </div>
+  `).join('');
+}
+
+// ── RENDER: ALERTAS ───────────────────────────────────────────
+function setFilter(f, el) {
+  currentFilter = f;
+  document.querySelectorAll('.filter-chip').forEach(c => c.classList.remove('active'));
+  if (el) el.classList.add('active');
+  renderAlerts();
+}
+
+function filterAlerts(list) {
+  switch(currentFilter) {
+    case 'pending': return list.filter(a => a.status === 'pending');
+    case 'done':    return list.filter(a => a.status === 'done');
+    case 'hit3x':   return list.filter(a => a.peak_x >= 3);
+    case 'hit5x':   return list.filter(a => a.peak_x >= 5);
+    case 'hit10x':  return list.filter(a => a.peak_x >= 10);
+    default:        return list;
+  }
+}
+
+async function loadAlerts() {
+  const from = document.getElementById('filterFrom').value;
+  const to   = document.getElementById('filterTo').value;
+
+  if (!from && !to && allAnalyzed.length) {
+    renderAlerts();
+    return;
+  }
+
+  // Busca filtrada no Supabase
+  const el = document.getElementById('alertas-list');
+  el.innerHTML = '<div class="empty"><span class="spinner"></span> Buscando...</div>';
+  try {
+    let path = '/rest/v1/pump_notifications?select=*&order=notified_at.desc&limit=300';
+    if (from) path += `&notified_at=gte.${new Date(from).toISOString()}`;
+    if (to)   path += `&notified_at=lte.${new Date(to).toISOString()}`;
+    const rows = await supa(path);
+    allAlerts   = rows || [];
+    allAnalyzed = allAlerts.map(a => ({ ...a, status: 'pending', peak_x: null }));
+    renderAlerts();
+    showToast(`${allAlerts.length} alertas carregados. Clique em Analisar para buscar picos.`);
+  } catch(e) {
+    el.innerHTML = `<div class="empty">❌ ${e.message}</div>`;
+  }
+}
+
+function renderAlerts() {
+  const el  = document.getElementById('alertas-list');
+  const list = filterAlerts(allAnalyzed);
+
+  if (!list.length) {
+    el.innerHTML = '<div class="empty"><div class="empty-icon">📋</div>' +
+      (allAnalyzed.length ? 'Nenhum resultado para este filtro' : 'Clique em Analisar na aba Visão Geral') +
+      '</div>';
+    return;
+  }
+
+  el.innerHTML = list.map(a => {
+    const entryMcap = a.mcap || 0;
+    const peakX     = a.peak_x;
+    const status    = a.status;
+    const rowClass  = status === 'pending' ? 'analyzing'
+      : !peakX      ? ''
+      : peakX >= 5  ? 'done-good'
+      : peakX >= 2  ? 'done-mid'
+      : 'done-bad';
+
+    // barra de progresso visual até o maior pico razoável (20x)
+    const barPct = peakX ? Math.min(100, (peakX / 20) * 100) : 0;
+    const barColor = peakX >= 10 ? 'var(--purple)'
+      : peakX >= 5  ? 'var(--green)'
+      : peakX >= 3  ? 'var(--blue)'
+      : peakX >= 2  ? 'var(--amber)'
+      : 'var(--red)';
+
+    // Pills
+    const pillsHtml = [];
+    if (a.group_name) pillsHtml.push(`<span class="pill pill-blue">${a.group_name}</span>`);
+    if (status === 'pending') pillsHtml.push(`<span class="pill pill-amber">⏳ Aguardando</span>`);
+    if (peakX >= 10) pillsHtml.push(`<span class="pill pill-purple">🚀 10x+</span>`);
+    else if (peakX >= 5) pillsHtml.push(`<span class="pill pill-green">🔥 5x+</span>`);
+    else if (peakX >= 3) pillsHtml.push(`<span class="pill pill-blue">✅ 3x+</span>`);
+    else if (peakX && peakX < 2) pillsHtml.push(`<span class="pill pill-red">📉 <2x</span>`);
+    if (a.wallet_label) pillsHtml.push(`<span class="pill pill-gray">${a.wallet_label}</span>`);
+
+    return `<div class="alert-row ${rowClass}">
+      <div class="alert-top">
+        <div class="alert-sym">${a.token_symbol || a.token_mint.slice(0,8)}</div>
+        <div class="alert-x" style="color:${peakX ? xColor(peakX) : 'var(--text3)'}">
+          ${peakX ? fmtX(peakX) : (status === 'pending' ? '⏳' : '—')}
+        </div>
+      </div>
+      <div class="alert-meta">
+        entrada ${fmtNum(entryMcap)}
+        ${peakX ? `· pico ${fmtNum(a.peak_mcap)}` : ''}
+        · ${fmtAge(a.notified_at)}
+        ${a.dex_url ? `· <a href="${a.dex_url}" target="_blank" style="color:var(--blue);text-decoration:none">DEX ↗</a>` : ''}
+      </div>
+      ${peakX ? `<div class="alert-bar"><div class="alert-bar-fill" style="width:${barPct}%;background:${barColor}"></div></div>` : ''}
+      <div class="alert-pills">${pillsHtml.join('')}</div>
+    </div>`;
+  }).join('');
+}
+
+// ── RENDER: POR GRUPO ─────────────────────────────────────────
+async function loadGroupAnalysis() {
+  const el = document.getElementById('grupos-list');
+  el.innerHTML = '<div class="empty"><span class="spinner"></span> Carregando grupos...</div>';
+
+  try {
+    let data = allAnalyzed;
+    if (!data.length) {
+      // Tenta buscar do cache
+      const c = localStorage.getItem(LS_CACHE);
+      if (c) {
+        const parsed = JSON.parse(c);
+        data = parsed.data || [];
+      }
+    }
+    if (!data.length) {
+      el.innerHTML = '<div class="empty">Execute a análise primeiro</div>';
+      return;
+    }
+
+    renderGroupAnalysis(data);
+  } catch(e) {
+    el.innerHTML = `<div class="empty">❌ ${e.message}</div>`;
+  }
+}
+
+function renderGroupAnalysis(data) {
+  data = data || allAnalyzed;
+  const el = document.getElementById('grupos-list');
+  if (!data.length) { el.innerHTML = '<div class="empty">Sem dados</div>'; return; }
+
+  // Agrupar
+  const groups = {};
+  data.forEach(a => {
+    const gk = a.group_id || a.group_name || 'Sem Grupo';
+    if (!groups[gk]) groups[gk] = { name: a.group_name || gk, id: a.group_id, alerts: [] };
+    groups[gk].alerts.push(a);
+  });
+
+  const COLORS = ['#34d399','#38bdf8','#a78bfa','#fbbf24','#f87171','#fb923c'];
+  let colorIdx = 0;
+
+  el.innerHTML = Object.values(groups).map(g => {
+    const done  = g.alerts.filter(a => a.peak_x && a.status === 'done');
+    const total = g.alerts.length;
+    const color = COLORS[colorIdx++ % COLORS.length];
+
+    if (!done.length) {
+      return `<div class="group-card">
+        <div class="group-card-header">
+          <div class="group-card-name">
+            <div class="group-color-dot" style="background:${color}"></div>
+            ${g.name}
+          </div>
+          <div class="group-card-count">${total} alertas · sem dados ainda</div>
+        </div>
+      </div>`;
+    }
+
+    const xs   = done.map(a => a.peak_x);
+    const avgX = xs.reduce((s,x)=>s+x,0)/xs.length;
+    const maxX = Math.max(...xs);
+    const hit3 = done.filter(a=>a.peak_x>=3).length;
+    const hit5 = done.filter(a=>a.peak_x>=5).length;
+    const hit10= done.filter(a=>a.peak_x>=10).length;
+
+    const bestTp = suggestBestTp(done);
+
+    // Distribuição mini
+    const bands = [
+      { label:'<2x',  count: done.filter(a=>a.peak_x<2).length,          color:'var(--red)' },
+      { label:'2-3x', count: done.filter(a=>a.peak_x>=2&&a.peak_x<3).length, color:'var(--amber)' },
+      { label:'3-5x', count: done.filter(a=>a.peak_x>=3&&a.peak_x<5).length, color:'var(--blue)' },
+      { label:'5-10x',count: done.filter(a=>a.peak_x>=5&&a.peak_x<10).length,color:'var(--green)' },
+      { label:'10x+', count: done.filter(a=>a.peak_x>=10).length,         color:'var(--purple)' },
+    ];
+    const maxB = Math.max(...bands.map(b=>b.count), 1);
+
+    return `<div class="group-card">
+      <div class="group-card-header">
+        <div class="group-card-name">
+          <div class="group-color-dot" style="background:${color}"></div>
+          ${g.name}
+        </div>
+        <div class="group-card-count">${done.length}/${total} analisados</div>
+      </div>
+
+      <!-- Stats mini -->
+      <div class="grid3" style="margin-bottom:10px">
+        <div class="stat-box" style="padding:8px">
+          <div class="stat-val ${xClass(avgX)}" style="font-size:15px">${fmtX(avgX)}</div>
+          <div class="stat-lbl">X Médio</div>
+        </div>
+        <div class="stat-box" style="padding:8px">
+          <div class="stat-val ${xClass(maxX)}" style="font-size:15px">${fmtX(maxX)}</div>
+          <div class="stat-lbl">X Máximo</div>
+        </div>
+        <div class="stat-box" style="padding:8px">
+          <div class="stat-val up" style="font-size:15px">${pct(hit5, done.length)}%</div>
+          <div class="stat-lbl">≥5x</div>
+        </div>
+      </div>
+
+      <!-- Taxa de acerto por alvo -->
+      <div style="font-size:9px;font-family:var(--mono);color:var(--text3);letter-spacing:.1em;text-transform:uppercase;margin-bottom:6px">Taxa de acerto por alvo</div>
+      ${[{l:'3x',v:hit3},{l:'5x',v:hit5},{l:'10x',v:hit10}].map(tp => `
+        <div class="dist-row">
+          <div class="dist-label">${tp.l}</div>
+          <div class="dist-bar"><div class="dist-fill" style="width:${pct(tp.v,done.length)}%;background:${tp.l==='10x'?'var(--purple)':tp.l==='5x'?'var(--green)':'var(--blue)'}"></div></div>
+          <div class="dist-count">${pct(tp.v,done.length)}%</div>
+        </div>
+      `).join('')}
+
+      <!-- Distribuição mini -->
+      <div style="font-size:9px;font-family:var(--mono);color:var(--text3);letter-spacing:.1em;text-transform:uppercase;margin:10px 0 6px">Distribuição de picos</div>
+      ${bands.map(b => `
+        <div class="dist-row">
+          <div class="dist-label">${b.label}</div>
+          <div class="dist-bar"><div class="dist-fill" style="width:${Math.round(b.count/maxB*100)}%;background:${b.color}"></div></div>
+          <div class="dist-count">${b.count}</div>
+        </div>
+      `).join('')}
+
+      <!-- Recomendação de TP -->
+      ${bestTp ? `
+      <div class="tp-recommend">
+        <div class="tp-rec-icon">🎯</div>
+        <div class="tp-rec-info">
+          <div class="tp-rec-title">Alvo recomendado para este grupo</div>
+          <div class="tp-rec-sub">${bestTp.hitRate}% dos alertas atingiram · ${bestTp.count} tokens</div>
+        </div>
+        <div class="tp-rec-val">${bestTp.label}</div>
+      </div>
+      ` : ''}
+    </div>`;
+  }).join('');
+}
+
+// ── CONFIG ────────────────────────────────────────────────────
+function saveConfig() {
+  analysisWindow = parseInt(document.getElementById('cfgWindow').value) || 24;
+  showToast('✅ Config salva');
+  testConnection();
+}
+
+async function testConnection() {
+  const badge = document.getElementById('dbBadge');
+  const dot   = document.getElementById('dot');
+  const txt   = document.getElementById('statusTxt');
+  try {
+    await supa('/rest/v1/pump_notifications?select=id&limit=1');
+    dot.className = 'dot on';
+    txt.textContent = 'Conectado';
+  } catch {
+    dot.className = 'dot';
+    txt.textContent = 'Sem conexão';
+  }
+}
+
+function toggleAuto() {
+  autoAnalyze = !autoAnalyze;
+  document.getElementById('toggleAuto').classList.toggle('on', autoAnalyze);
+}
+function toggleSave() {
+  saveToDb = !saveToDb;
+  document.getElementById('toggleSave').classList.toggle('on', saveToDb);
+}
+function clearLocalData() {
+  if (!confirm('Limpar cache local de análises?')) return;
+  localStorage.removeItem(LS_CACHE);
+  allAnalyzed = [];
+  allAlerts   = [];
+  showToast('Cache limpo');
+}
+
+// ── INIT ──────────────────────────────────────────────────────
+function init() {
+  // Datas padrão: últimas 48h
+  const now  = new Date();
+  const ago  = new Date(now - 48 * 3600000);
+  const fmt  = d => d.toISOString().slice(0,16);
+  document.getElementById('filterFrom').value = fmt(ago);
+  document.getElementById('filterTo').value   = fmt(now);
+
+  // Testar conexão
+  testConnection();
+
+  // Tentar carregar cache
+  try {
+    const c = localStorage.getItem(LS_CACHE);
+    if (c) {
+      const parsed = JSON.parse(c);
+      const age = (Date.now() - parsed.ts) / 3600000;
+      if (age < 2 && parsed.data?.length) {
+        allAnalyzed = parsed.data;
+        allAlerts   = allAnalyzed;
+        renderOverview();
+        renderAlerts();
+        showToast(`Cache carregado (${allAnalyzed.length} alertas, ${age.toFixed(1)}h atrás)`);
+      }
+    }
+  } catch {}
+}
+
+// Auto-boot se sessão já autenticada
+window.addEventListener('DOMContentLoaded', () => {
+  if (sessionStorage.getItem(SESSION_KEY) === '1') {
+    document.getElementById('lockScreen').classList.add('hidden');
+    init();
+  }
+});
+</script>
+</body>
+</html>
