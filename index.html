@@ -263,7 +263,7 @@ body::before { content:'';position:fixed;inset:0;background-image:linear-gradien
     <div class="btn-row">
       <button class="btn btn-start" onclick="runFullAnalysis()">
         <span id="analyzeIcon">🔬</span>
-        <span id="analyzeLabel">Analisar Alertas (24h)</span>
+        <span id="analyzeLabel">Analisar Histórico Completo</span>
       </button>
       <button class="btn btn-ghost btn-sm" onclick="loadOverview()" title="Recarregar">↻</button>
     </div>
@@ -280,7 +280,7 @@ body::before { content:'';position:fixed;inset:0;background-image:linear-gradien
   <!-- KPIs globais -->
   <div class="stat-grid" id="kpi-grid">
     <div class="stat-box"><div class="stat-val blue" id="kpi-total">—</div><div class="stat-lbl">Alertas</div><div class="stat-sub">analisados</div></div>
-    <div class="stat-box"><div class="stat-val up" id="kpi-avg-x">—</div><div class="stat-lbl">X Médio</div><div class="stat-sub">pico em 24h</div></div>
+    <div class="stat-box"><div class="stat-val up" id="kpi-avg-x">—</div><div class="stat-lbl">X Médio</div><div class="stat-sub" id="kpi-avg-sub">histórico</div></div>
     <div class="stat-box" style="grid-column:1/-1"><div class="stat-val purple" id="kpi-best-tp">—</div><div class="stat-lbl">Melhor alvo sugerido globalmente</div></div>
   </div>
   <div class="stat-grid three" id="kpi-grid2">
@@ -398,6 +398,17 @@ body::before { content:'';position:fixed;inset:0;background-image:linear-gradien
   <div class="section" style="border-color:rgba(248,113,113,0.2)">
     <div class="section-title" style="color:var(--red)">Zona Perigosa</div>
     <button class="btn btn-danger btn-sm" style="width:100%" onclick="clearLocalData()">Limpar dados locais</button>
+  </div>
+
+  <!-- Edge Function de snapshot diário -->
+  <div class="section" style="border-color:rgba(167,139,250,0.3)">
+    <div class="section-title" style="color:var(--purple)">⚡ Edge Function — Snapshot Diário</div>
+    <div style="font-size:11px;color:var(--text2);font-family:var(--mono);line-height:1.7;margin-bottom:10px">
+      Crie esta Edge Function no Supabase e dispare via cron (1x por dia).<br>
+      Ela processa alertas das últimas 48h e salva no <code style="color:var(--blue)">pump_alert_analysis</code>.
+    </div>
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;font-size:10px;font-family:var(--mono);color:var(--text2);overflow-x:auto;white-space:pre-wrap;line-height:1.6" id="edgeFnCode">Clique em "Ver Código" para expandir</div>
+    <button class="btn btn-ghost btn-sm" style="width:100%;margin-top:8px" onclick="toggleEdgeFnCode()">Ver Código da Edge Function</button>
   </div>
 
 </div>
@@ -608,7 +619,96 @@ function fmtAge(iso) {
   return m + 'min atrás';
 }
 
-// ── ANÁLISE PRINCIPAL ─────────────────────────────────────────
+// ── CARREGAR HISTÓRICO COMPLETO DO SUPABASE ───────────────────
+// Lê TODOS os registros de pump_alert_analysis (histórico já processado)
+// e mescla com alertas recentes ainda não analisados.
+async function loadHistoricalAnalysis() {
+  // 1. Buscar todo o histórico salvo (sem limite de data)
+  let historical = [];
+  try {
+    // Busca em páginas de 1000 para não perder registros
+    let offset = 0;
+    const pageSize = 1000;
+    while (true) {
+      const rows = await supa(
+        `/rest/v1/pump_alert_analysis?select=*&order=notified_at.desc&limit=${pageSize}&offset=${offset}`
+      ).catch(() => []);
+      if (!rows || !rows.length) break;
+      historical = historical.concat(rows);
+      if (rows.length < pageSize) break;
+      offset += pageSize;
+    }
+  } catch(e) { console.warn('[HIST]', e.message); }
+
+  // Normaliza para o mesmo formato de allAnalyzed
+  const histMapped = historical.map(h => ({
+    id:            h.alert_id || h.id,
+    token_mint:    h.token_mint,
+    token_symbol:  h.token_symbol,
+    group_id:      h.group_id,
+    group_name:    h.group_name,
+    mcap:          h.entry_mcap || 0,
+    peak_mcap:     h.peak_mcap  || 0,
+    peak_x:        h.peak_x     || null,
+    current_mcap:  h.peak_mcap  || 0,
+    ch24h:         0,
+    dex_url:       h.dex_url || null,
+    notified_at:   h.notified_at,
+    analyzed_at:   h.analyzed_at,
+    status:        'done',
+    _source:       'history',
+  }));
+
+  return histMapped;
+}
+
+// ── CORRIGIR ALERTAS COM MCAP ZERO ────────────────────────────
+// Tenta corrigir alertas que vieram com mcap=0 usando:
+// 1. Dados já salvos em pump_alert_analysis
+// 2. DexScreener como fallback
+async function fixZeroMcapAlerts(alerts, histMap) {
+  const zeroes = alerts.filter(a => !a.mcap || a.mcap === 0);
+  if (!zeroes.length) return alerts;
+
+  console.log(`[MCAP-FIX] ${zeroes.length} alertas com mcap=0, tentando corrigir...`);
+
+  const fixed = [...alerts];
+  for (const a of zeroes) {
+    const idx = fixed.findIndex(f => f.id === a.id);
+    if (idx < 0) continue;
+
+    // 1. Tenta do histórico salvo
+    const fromHist = histMap[a.token_mint + '_' + (a.group_id || '')];
+    if (fromHist && fromHist.entry_mcap > 0) {
+      fixed[idx] = { ...fixed[idx], mcap: fromHist.entry_mcap };
+      continue;
+    }
+
+    // 2. Fallback: DexScreener (pega preço atual como estimativa)
+    try {
+      const dex = await fetchPeakMcap(a.token_mint, a.notified_at, 1);
+      if (dex && dex.currentMcap > 0) {
+        fixed[idx] = { ...fixed[idx], mcap: dex.currentMcap, _mcap_estimated: true };
+        // Atualiza no Supabase para corrigir permanentemente
+        if (saveToDb) {
+          fetch(SUPA_URL + `/rest/v1/pump_notifications?id=eq.${a.id}`, {
+            method: 'PATCH',
+            headers: {
+              'apikey': SUPA_KEY,
+              'Authorization': 'Bearer ' + SUPA_KEY,
+              'Content-Type': 'application/json',
+              'Prefer': 'return=minimal',
+            },
+            body: JSON.stringify({ mcap: dex.currentMcap }),
+          }).catch(() => {});
+        }
+      }
+    } catch(e) { console.warn('[MCAP-FIX]', a.token_symbol, e.message); }
+  }
+  return fixed;
+}
+
+// ── ANÁLISE PRINCIPAL — HISTÓRICO COMPLETO ────────────────────
 async function runFullAnalysis() {
   if (isRunning) return;
   isRunning = true;
@@ -621,40 +721,68 @@ async function runFullAnalysis() {
   const scanP = document.getElementById('scanPct');
 
   icon.innerHTML  = '<span class="spinner"></span>';
-  label.textContent = 'Analisando...';
+  label.textContent = 'Carregando...';
   prog.style.display = 'block';
   fill.style.width = '0%';
 
   try {
-    // 1. Buscar alertas
-    scanL.textContent = 'Buscando alertas no Supabase...';
+    // ── FASE 1: Carregar histórico completo do pump_alert_analysis ──
+    scanL.textContent = 'Carregando histórico completo...';
+    scanP.textContent = '5%';
+    fill.style.width = '5%';
+
+    const histAnalyzed = await loadHistoricalAnalysis();
+
+    // Mapa rápido de histórico para lookup de mcap
+    const histMap = {};
+    histAnalyzed.forEach(h => {
+      histMap[h.token_mint + '_' + (h.group_id || '')] = {
+        entry_mcap: h.mcap,
+        peak_mcap:  h.peak_mcap,
+        peak_x:     h.peak_x,
+      };
+    });
+
+    fill.style.width = '20%';
+    scanP.textContent = '20%';
+    scanL.textContent = `${histAnalyzed.length} registros históricos carregados. Buscando alertas recentes...`;
+
+    // ── FASE 2: Buscar alertas RECENTES ainda não no histórico ──────
+    // Alertas das últimas analysisWindow*2 horas que ainda estão pendentes
     const since = new Date(Date.now() - analysisWindow * 2 * 3600000).toISOString();
-    const rows = await supa(`/rest/v1/pump_notifications?notified_at=gte.${since}&select=*&order=notified_at.desc&limit=200`)
-      .catch(() => []);
+    const recentRows = await supa(
+      `/rest/v1/pump_notifications?notified_at=gte.${since}&select=*&order=notified_at.desc&limit=300`
+    ).catch(() => []);
 
-    allAlerts = rows || [];
-    fill.style.width = '10%';
-    scanL.textContent = `${allAlerts.length} alertas encontrados. Buscando picos de preço...`;
-    scanP.textContent = '10%';
+    allAlerts = recentRows || [];
 
-    // 2. Para cada alerta, buscar pico de mcap
-    allAnalyzed = [];
-    const total = allAlerts.length;
+    // Remove alertas recentes que já estão no histórico (evita duplicatas)
+    const histIds = new Set(histAnalyzed.map(h => h.id).filter(Boolean));
+    const newAlerts = allAlerts.filter(a => !histIds.has(a.id));
+
+    fill.style.width = '25%';
+    scanP.textContent = '25%';
+    scanL.textContent = `${newAlerts.length} alertas novos para analisar...`;
+
+    // ── FASE 3: Corrigir mcap=0 nos alertas novos ──────────────────
+    const fixedNewAlerts = await fixZeroMcapAlerts(newAlerts, histMap);
+
+    // ── FASE 4: Analisar alertas novos via DexScreener ─────────────
+    const newAnalyzed = [];
+    const total = fixedNewAlerts.length;
 
     for (let i = 0; i < total; i++) {
-      const alert = allAlerts[i];
-      const pct = Math.round(10 + (i / total) * 85);
-      fill.style.width = pct + '%';
-      scanP.textContent = pct + '%';
+      const alert = fixedNewAlerts[i];
+      const pctVal = Math.round(25 + (i / Math.max(total, 1)) * 65);
+      fill.style.width = pctVal + '%';
+      scanP.textContent = pctVal + '%';
       scanL.textContent = `Analisando ${alert.token_symbol || alert.token_mint.slice(0,8)}... (${i+1}/${total})`;
 
       const alertAge = (Date.now() - new Date(alert.notified_at).getTime()) / 3600000;
 
       let peak = null;
-      // Só analisa alertas que já passaram da janela mínima (pelo menos 1h de vida)
       if (alertAge >= 1) {
         peak = await fetchPeakMcap(alert.token_mint, alert.notified_at, analysisWindow);
-        // Rate limit gentle
         if (i % 5 === 4) await new Promise(r => setTimeout(r, 300));
       }
 
@@ -671,10 +799,11 @@ async function runFullAnalysis() {
         dex_url:      peak?.dexUrl || alert.token_url,
         analyzed_at:  new Date().toISOString(),
         status:       alertAge < analysisWindow ? 'pending' : (peakX ? 'done' : 'no_data'),
+        _source:      'recent',
       };
-      allAnalyzed.push(analyzed);
+      newAnalyzed.push(analyzed);
 
-      // Salvar no Supabase se configurado
+      // Salvar no pump_alert_analysis para enriquecer o histórico
       if (saveToDb && analyzed.status === 'done' && peakX) {
         supaUpsert('pump_alert_analysis', {
           alert_id:     alert.id,
@@ -691,24 +820,42 @@ async function runFullAnalysis() {
       }
     }
 
-    // 3. Salvar cache local
+    // ── FASE 5: Mesclar histórico + novos ─────────────────────────
+    // Histórico primeiro (mais antigo), novos por cima (mais recentes no topo)
+    allAnalyzed = [...newAnalyzed, ...histAnalyzed];
+
+    // ── FASE 6: Atualizar exibição de mcap=0 nos alertas do histórico ──
+    // Para alertas do histórico que têm peak_mcap mas entry_mcap=0,
+    // calcula o peak_x se possível e marca como estimado
+    allAnalyzed = allAnalyzed.map(a => {
+      if (a._source === 'history' && (!a.mcap || a.mcap === 0) && a.peak_mcap > 0) {
+        // Sem mcap de entrada não dá para calcular X — marca para display
+        return { ...a, _no_entry_mcap: true };
+      }
+      return a;
+    });
+
+    // Salvar cache local
     localStorage.setItem(LS_CACHE, JSON.stringify({
       ts: Date.now(),
       data: allAnalyzed,
+      histCount: histAnalyzed.length,
+      newCount: newAnalyzed.length,
     }));
 
     fill.style.width = '100%';
     scanP.textContent = '100%';
-    scanL.textContent = 'Análise concluída!';
+    const doneCount = allAnalyzed.filter(a => a.peak_x && a.status === 'done').length;
+    scanL.textContent = `✅ Histórico: ${histAnalyzed.length} · Novos: ${newAnalyzed.length} · Com X: ${doneCount}`;
 
-    setTimeout(() => { prog.style.display = 'none'; }, 1500);
+    setTimeout(() => { prog.style.display = 'none'; }, 2500);
 
-    // 4. Renderizar tudo
+    // Renderizar tudo com dados históricos completos
     renderOverview();
     renderAlerts();
     renderGroupAnalysis();
 
-    showToast(`✅ ${total} alertas analisados`);
+    showToast(`✅ ${allAnalyzed.length} total (${histAnalyzed.length} histórico + ${newAnalyzed.length} novos)`);
 
   } catch(e) {
     showToast('❌ Erro: ' + e.message, 3500);
@@ -717,7 +864,7 @@ async function runFullAnalysis() {
   } finally {
     isRunning = false;
     icon.textContent = '🔬';
-    label.textContent = 'Analisar Alertas';
+    label.textContent = 'Analisar Histórico Completo';
   }
 }
 
@@ -727,6 +874,15 @@ function renderOverview() {
   const total = allAnalyzed.length;
 
   document.getElementById('kpi-total').textContent = total;
+
+  // Atualiza subtítulo com contexto histórico vs recentes
+  const histCount = allAnalyzed.filter(a => a._source === 'history').length;
+  const recentCount = allAnalyzed.filter(a => a._source === 'recent').length;
+  const subEl = document.getElementById('kpi-avg-sub');
+  if (subEl) {
+    if (histCount > 0) subEl.textContent = `${histCount} hist · ${recentCount} novos`;
+    else subEl.textContent = 'histórico';
+  }
 
   if (!done.length) {
     ['kpi-avg-x','kpi-best-tp','kpi-hit-3x','kpi-hit-5x','kpi-hit-10x'].forEach(id => {
@@ -991,7 +1147,9 @@ function renderAlerts() {
         </div>
       </div>
       <div class="alert-meta">
-        entrada ${fmtNum(entryMcap)}
+        ${entryMcap > 0
+          ? `entrada ${fmtNum(entryMcap)}${a._mcap_estimated ? ' <span style="color:var(--amber);font-size:9px">~est</span>' : ''}`
+          : `<span style="color:var(--text3)">entrada mcap —</span>`}
         ${peakX ? `· pico ${fmtNum(a.peak_mcap)}` : ''}
         · ${fmtAge(a.notified_at)}
         ${a.dex_url ? `· <a href="${a.dex_url}" target="_blank" style="color:var(--blue);text-decoration:none">DEX ↗</a>` : ''}
@@ -1068,6 +1226,13 @@ function renderGroupAnalysis(data) {
     const hit5 = done.filter(a=>a.peak_x>=5).length;
     const hit10= done.filter(a=>a.peak_x>=10).length;
 
+    // Mcap de entrada correto: usa entry_mcap do histórico (mais confiável)
+    // ou mcap do alerta. Filtra zeros para média.
+    const entryMcaps = done.map(a => a.mcap || 0).filter(m => m > 0);
+    const avgEntryMcap = entryMcaps.length
+      ? entryMcaps.reduce((s,m)=>s+m,0)/entryMcaps.length
+      : 0;
+
     const bestTp = suggestBestTp(done);
 
     // Distribuição mini
@@ -1086,8 +1251,14 @@ function renderGroupAnalysis(data) {
           <div class="group-color-dot" style="background:${color}"></div>
           ${g.name}
         </div>
-        <div class="group-card-count">${done.length}/${total} analisados</div>
+        <div class="group-card-count">${done.length}/${total} analisados${done.filter(a=>a._source==='history').length > 0 ? ' · <span style="color:var(--purple);font-size:10px">📚 histórico</span>' : ''}</div>
       </div>
+
+      <!-- Mcap médio de entrada (dado correto do histórico) -->
+      ${avgEntryMcap > 0 ? `<div style="font-size:10px;color:var(--text2);font-family:var(--mono);margin-bottom:8px">
+        📊 Mcap médio de entrada: <span style="color:var(--blue)">${fmtNum(avgEntryMcap)}</span>
+        &nbsp;·&nbsp; baseado em ${entryMcaps.length}/${done.length} alertas com mcap registrado
+      </div>` : ''}
 
       <!-- Stats mini -->
       <div class="grid3" style="margin-bottom:10px">
@@ -1177,6 +1348,106 @@ function clearLocalData() {
   showToast('Cache limpo');
 }
 
+// ── EDGE FUNCTION — CÓDIGO DE REFERÊNCIA ──────────────────────
+const EDGE_FN_CODE = `// pumpscan-daily-snapshot — Edge Function Supabase
+// Dispare 1x por dia via Supabase Cron ou pg_cron:
+//   SELECT cron.schedule('daily-snapshot', '0 2 * * *',
+//     $$SELECT net.http_post('https://<project>.supabase.co/functions/v1/pumpscan-daily-snapshot',
+//       '{}', 'application/json',
+//       '{"Authorization":"Bearer <anon_key>"}')$$);
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const SUPA_URL = Deno.env.get("SUPABASE_URL")!;
+const SUPA_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const supa     = createClient(SUPA_URL, SUPA_KEY);
+
+Deno.serve(async (_req) => {
+  const since = new Date(Date.now() - 48 * 3600000).toISOString();
+
+  // 1. Buscar alertas das últimas 48h
+  const { data: alerts } = await supa
+    .from("pump_notifications")
+    .select("*")
+    .gte("notified_at", since)
+    .order("notified_at", { ascending: false })
+    .limit(500);
+
+  if (!alerts?.length) {
+    return new Response(JSON.stringify({ ok: true, processed: 0 }));
+  }
+
+  let saved = 0;
+  for (const alert of alerts) {
+    const alertAge = (Date.now() - new Date(alert.notified_at).getTime()) / 3600000;
+    // Só processa alertas que já passaram da janela de 24h
+    if (alertAge < 24) continue;
+    // Pula se entry_mcap zerado (não dá para calcular X)
+    if (!alert.mcap || alert.mcap === 0) continue;
+
+    try {
+      // Busca preço atual no DexScreener
+      const r = await fetch(\`https://api.dexscreener.com/latest/dex/tokens/\${alert.token_mint}\`);
+      const d = await r.json();
+      const pairs = (d.pairs || []).sort((a: any, b: any) => (b.fdv||0)-(a.fdv||0));
+      const p = pairs[0];
+      if (!p) continue;
+
+      const currentMcap = p.fdv || p.marketCap || 0;
+      const ch24h = parseFloat(p.priceChange?.h24) || 0;
+
+      // Estima pico: se caiu nas últimas 24h, o pico foi mais alto
+      let peakMcap = currentMcap;
+      if (ch24h < 0) {
+        const factor = 1 + ch24h / 100;
+        if (factor > 0.05) peakMcap = currentMcap / factor;
+      } else if (ch24h > 0) {
+        peakMcap = Math.max(currentMcap, currentMcap * (1 + ch24h / 100));
+      }
+
+      const peakX = alert.mcap > 0 ? peakMcap / alert.mcap : null;
+      if (!peakX) continue;
+
+      // Upsert no pump_alert_analysis
+      await supa.from("pump_alert_analysis").upsert({
+        alert_id:     alert.id,
+        token_mint:   alert.token_mint,
+        token_symbol: alert.token_symbol,
+        group_id:     alert.group_id,
+        group_name:   alert.group_name,
+        entry_mcap:   alert.mcap,
+        peak_mcap:    peakMcap,
+        peak_x:       peakX,
+        notified_at:  alert.notified_at,
+        analyzed_at:  new Date().toISOString(),
+      }, { onConflict: "alert_id" });
+
+      saved++;
+    } catch (e) {
+      console.warn(\`[SNAP] \${alert.token_symbol}: \${e.message}\`);
+    }
+
+    // Rate limit gentil
+    await new Promise(r => setTimeout(r, 200));
+  }
+
+  return new Response(JSON.stringify({ ok: true, processed: saved, total: alerts.length }));
+});`;
+
+let edgeFnExpanded = false;
+function toggleEdgeFnCode() {
+  edgeFnExpanded = !edgeFnExpanded;
+  const el  = document.getElementById('edgeFnCode');
+  const btn = document.querySelector('[onclick="toggleEdgeFnCode()"]');
+  if (edgeFnExpanded) {
+    el.textContent = EDGE_FN_CODE;
+    btn.textContent = 'Ocultar Código';
+  } else {
+    el.textContent = 'Clique em "Ver Código" para expandir';
+    btn.textContent = 'Ver Código da Edge Function';
+  }
+}
+
 // ── INIT ──────────────────────────────────────────────────────
 function init() {
   // Datas padrão: últimas 48h
@@ -1195,12 +1466,14 @@ function init() {
     if (c) {
       const parsed = JSON.parse(c);
       const age = (Date.now() - parsed.ts) / 3600000;
-      if (age < 2 && parsed.data?.length) {
+      if (age < 4 && parsed.data?.length) {
         allAnalyzed = parsed.data;
         allAlerts   = allAnalyzed;
         renderOverview();
         renderAlerts();
-        showToast(`Cache carregado (${allAnalyzed.length} alertas, ${age.toFixed(1)}h atrás)`);
+        const histCount = parsed.histCount || 0;
+        const newCount  = parsed.newCount  || 0;
+        showToast(`Cache: ${allAnalyzed.length} alertas (${histCount} hist + ${newCount} novos · ${age.toFixed(1)}h atrás)`);
       }
     }
   } catch {}
